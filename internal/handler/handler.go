@@ -13,14 +13,12 @@ type JobInserter interface {
 
 type Handler struct {
 	store  JobInserter
-	queue  chan<- job.Job
 	logger *slog.Logger
 }
 
-func NewHandler(store JobInserter, queue chan<- job.Job, logger *slog.Logger) *Handler {
+func NewHandler(store JobInserter, logger *slog.Logger) *Handler {
 	return &Handler{
 		store:  store,
-		queue:  queue,
 		logger: logger,
 	}
 }

@@ -4,16 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"time"
 )
 
-func Echo(_ context.Context, payload json.RawMessage) error {
-	log.Printf("echo payload=%s", payload)
+func Echo(_ context.Context, payload json.RawMessage, logger *slog.Logger) error {
+	logger.Info("echo", "payload", string(payload))
 	return nil
 }
 
-func Sleep(ctx context.Context, payload json.RawMessage) error {
+func Sleep(ctx context.Context, payload json.RawMessage, logger *slog.Logger) error {
 	var p struct {
 		Seconds int `json:"seconds"`
 	}
@@ -27,6 +27,8 @@ func Sleep(ctx context.Context, payload json.RawMessage) error {
 		p.Seconds = 1
 	}
 
+	logger.Info("sleeping", "seconds", p.Seconds)
+
 	timer := time.NewTimer(time.Duration(p.Seconds) * time.Second)
 	defer timer.Stop()
 
@@ -38,6 +40,6 @@ func Sleep(ctx context.Context, payload json.RawMessage) error {
 	}
 }
 
-func Fail(_ context.Context, _ json.RawMessage) error {
+func Fail(_ context.Context, _ json.RawMessage, _ *slog.Logger) error {
 	return errors.New("forced failure")
 }

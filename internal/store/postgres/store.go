@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Naitik2411/distributed-job-scheduler/internal/job"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -73,6 +74,9 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration)
 	)
 
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
 		return nil, err
 	}
 
@@ -103,12 +107,15 @@ func (s *Store) Claim(ctx context.Context, workerID string, lease time.Duration)
 	return &j, nil
 }
 
-func (s *Store) MarkSucceeded(ctx context.Context, id string, epoch string) error {
-	cmd, err := s.pool.Exec(
-		ctx, `UPDATE jobs SET status = "succeeded", leased_until=NULL, last_error-'', updated_at=NOW()
-		WHERE id = $1 and lease_epoch=$2 and status='running'`, id, epoch,
-	)
-
+func (s *Store) MarkSucceeded(ctx context.Context, id string, epoch int64) error {
+	cmd, err := s.pool.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'succeeded',
+		    leased_until = NULL,
+		    last_error = '',
+		    updated_at = NOW()
+		WHERE id = $1 AND lease_epoch = $2 AND status = 'running'
+	`, id, epoch)
 	if err != nil {
 		return err
 	}
@@ -116,6 +123,22 @@ func (s *Store) MarkSucceeded(ctx context.Context, id string, epoch string) erro
 		return errors.New("lost lease or job not running")
 	}
 	return nil
+}
+
+func (s *Store) ReclaimExpired(ctx context.Context) (int64, error) {
+	cmd, err := s.pool.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'pending',
+		    leased_until = NULL,
+		    updated_at = NOW()
+		WHERE status IN ('leased', 'running')
+		  AND leased_until IS NOT NULL
+		  AND leased_until < NOW()
+	`)
+	if err != nil {
+		return 0, err
+	}
+	return cmd.RowsAffected(), nil
 }
 
 func (s *Store) MarkFailed(ctx context.Context, id string, epoch int64, lastErr string) error {

@@ -17,7 +17,6 @@ CREATE INDEX IF NOT EXISTS jobs_pending_run_at_idx
     ON jobs (run_at)
     WHERE status = 'pending';
 
--- Create an index on 'TableName' for better query performance
 CREATE INDEX IF NOT EXISTS jobs_lease_expiry_idx
 ON jobs (leased_until)
-WHERE status IN ('pending','running');
+WHERE status IN ('leased', 'running');

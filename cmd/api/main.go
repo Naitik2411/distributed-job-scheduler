@@ -3,68 +3,67 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/Naitik2411/distributed-job-scheduler/internal/config"
 	"github.com/Naitik2411/distributed-job-scheduler/internal/executor"
 	"github.com/Naitik2411/distributed-job-scheduler/internal/handler"
-	"github.com/Naitik2411/distributed-job-scheduler/internal/job"
+	applog "github.com/Naitik2411/distributed-job-scheduler/internal/logger"
 	"github.com/Naitik2411/distributed-job-scheduler/internal/store/postgres"
 	"github.com/Naitik2411/distributed-job-scheduler/internal/worker"
 )
 
 func main() {
+	logger := applog.New()
+	cfg := config.Load()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	databaseURL := envOr(
-		"DATABASE_URL",
-		"postgres://scheduler:scheduler@localhost:5432/scheduler?sslmode=disable",
-	)
-
-	store, err := postgres.New(ctx, databaseURL)
+	store, err := postgres.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
 	}
 	defer store.Close()
 
-	queue := make(chan job.Job, 64)
-	logger := slog.Default()
+	n, err := store.ReclaimExpired(ctx)
+	if err != nil {
+		logger.Error("reclaim expired leases failed", "error", err)
+		os.Exit(1)
+	}
+	logger.Info("reclaimed expired leases", "count", n)
 
-	h := handler.NewHandler(store, queue, logger)
+	h := handler.NewHandler(store, logger)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /jobs", h.CreateJob)
 
-	registry := executor.NewRegistry()
+	registry := executor.NewRegistry(logger)
 	registry.Register("echo", executor.Echo)
 	registry.Register("sleep", executor.Sleep)
 	registry.Register("fail", executor.Fail)
 
-	go worker.Run(ctx, queue, registry.Execute)
-	srv := &http.Server{Addr: ":8080", Handler: mux}
+	go worker.Run(ctx, store, registry.Execute, logger, cfg)
+
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}
 	go func() {
-		log.Println("server listening on :8080")
+		logger.Info("server listening", "addr", cfg.HTTPAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal(err)
+			logger.Error("server failed", "error", err)
+			os.Exit(1)
 		}
 	}()
+
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
-	log.Println("shutdown complete (in-memory jobs are gone)")
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("shutdown failed", "error", err)
 	}
-	return fallback
+	logger.Info("shutdown complete")
 }

@@ -17,6 +17,7 @@ type enqueueRequest struct {
 func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request) {
 	var req enqueueRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.logger.Error("invalid json", "error", err)
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -45,12 +46,8 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	select {
-	case h.queue <- j:
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(j)
-	default:
-		http.Error(w, "queue full", http.StatusServiceUnavailable)
-	}
+	h.logger.Info("job accepted", "job_id", j.ID, "type", j.Type)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(j)
 }
