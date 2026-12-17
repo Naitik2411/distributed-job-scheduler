@@ -46,12 +46,26 @@ func Run(
 				"epoch", j.LeaseEpoch,
 			)
 
-			err = execute(ctx, *j)
+			err = executeAttempt(ctx, *j, cfg.JobTimeout, execute)
+			if ctx.Err() != nil {
+				return
+			}
 			if err != nil {
-				if markErr := store.MarkFailed(ctx, j.ID, j.LeaseEpoch, err.Error()); markErr != nil {
-					logger.Error("mark failed", "job_id", j.ID, "error", markErr)
+				if shouldRetry(*j, err, cfg.MaxAttempts) {
+					delay := retryDelay(j.Attempts)
+					if retryErr := store.ScheduleRetry(ctx, j.ID, j.LeaseEpoch, delay, err.Error()); retryErr != nil {
+						logger.ErrorContext(ctx, "could not schedule job retry", "job_id", j.ID, "epoch", j.LeaseEpoch, "error", retryErr)
+					} else {
+						logger.WarnContext(ctx, "job retry scheduled", "job_id", j.ID, "attempt", j.Attempts, "delay", delay, "error", err)
+					}
+					continue
 				}
-				logger.Error("job failed", "job_id", j.ID, "error", err)
+				if markErr := store.MarkFailed(ctx, j.ID, j.LeaseEpoch, err.Error()); markErr != nil {
+					logger.ErrorContext(ctx, "could not record job failure", "job_id", j.ID, "epoch", j.LeaseEpoch, "error", markErr)
+				}
+				logger.WarnContext(ctx, "job failed",
+					"job_id", j.ID, "attempt", j.Attempts,
+					"timed_out", errors.Is(err, context.DeadlineExceeded), "error", err)
 				continue
 			}
 
@@ -59,7 +73,27 @@ func Run(
 				logger.Error("mark succeeded", "job_id", j.ID, "error", markErr)
 				continue
 			}
-			logger.Info("job succeeded", "job_id", j.ID)
+			logger.InfoContext(ctx, "job succeeded", "job_id", j.ID)
 		}
 	}
+}
+
+func executeAttempt(ctx context.Context, j job.Job, timeout time.Duration, execute func(context.Context, job.Job) error) error {
+	deadline := time.Now().Add(timeout)
+	if j.LeasedUntil != nil && j.LeasedUntil.Before(deadline) {
+		deadline = *j.LeasedUntil
+	}
+
+	attemptCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+
+	if err := attemptCtx.Err(); err != nil {
+		return err
+	}
+
+	err := execute(attemptCtx, j)
+	if ctxErr := attemptCtx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return err
 }

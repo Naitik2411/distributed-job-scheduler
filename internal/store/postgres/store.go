@@ -114,7 +114,7 @@ func (s *Store) MarkSucceeded(ctx context.Context, id string, epoch int64) error
 		    leased_until = NULL,
 		    last_error = '',
 		    updated_at = NOW()
-		WHERE id = $1 AND lease_epoch = $2 AND status = 'running'
+		WHERE id = $1 AND lease_epoch = $2 AND status = 'running' AND leased_until > clock_timestamp()
 	`, id, epoch)
 	if err != nil {
 		return err
@@ -148,13 +148,28 @@ func (s *Store) MarkFailed(ctx context.Context, id string, epoch int64, lastErr 
 		    leased_until = NULL,
 		    last_error = $3,
 		    updated_at = NOW()
-		WHERE id = $1 AND lease_epoch = $2 AND status = 'running'
+		WHERE id = $1 AND lease_epoch = $2 AND status = 'running' AND leased_until > clock_timestamp()
 	`, id, epoch, lastErr)
 	if err != nil {
 		return err
 	}
 	if cmd.RowsAffected() == 0 {
 		return errors.New("lost lease or job not running")
+	}
+	return nil
+}
+
+func (s *Store) ScheduleRetry(ctx context.Context, id string, epoch int64, delay time.Duration, lastErr string) error {
+	cmd, err := s.pool.Exec(ctx, `UPDATE jobs SET status = 'pending', 
+	run_at = clock_timestamp()+make_interval(secs => $3::double precision), leased_until=NULL, last_error=$4
+	,updated_at=clock_timestamp() WHERE id = $1 AND lease_epoch=$2 AND status='running' AND leased_until > clock_timestamp()`,
+		id, epoch, delay.Seconds(), lastErr)
+
+	if err != nil {
+		return err
+	}
+	if cmd.RowsAffected() == 0 {
+		return errors.New("last lease or job not running")
 	}
 	return nil
 }

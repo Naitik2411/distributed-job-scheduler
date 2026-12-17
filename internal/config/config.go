@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"time"
@@ -13,6 +14,8 @@ type Config struct {
 	LeaseDuration time.Duration
 	PollInterval  time.Duration
 	WorkerID      string
+	JobTimeout    time.Duration
+	MaxAttempts   int
 }
 
 func Load() Config {
@@ -23,6 +26,8 @@ func Load() Config {
 		LeaseDuration: envDuration("LEASE_DURATION", 30*time.Second),
 		PollInterval:  envDuration("POLL_INTERVAL", 500*time.Millisecond),
 		WorkerID:      envOr("WORKER_ID", "worker-1"),
+		JobTimeout:    envDuration("JOB_TIMEOUT", 10*time.Second),
+		MaxAttempts:   envInt("MAX_ATTEMPTS", 3),
 	}
 }
 
@@ -54,4 +59,19 @@ func envDuration(k string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+func (c Config) Validate() error {
+	switch {
+	case c.MaxAttempts < 1:
+		return fmt.Errorf("MAX_ATTEMPTS must be at least 1")
+	case c.PollInterval <= 0:
+		return fmt.Errorf("POLL_INTERVAL must be positive")
+	case c.LeaseDuration <= 0:
+		return fmt.Errorf("LEASE_DURATION must be positive")
+	case c.JobTimeout <= 0 || c.JobTimeout >= c.LeaseDuration:
+		return fmt.Errorf("JOB_TIMEOUT must be positive and shorter than LEASE_DURATION")
+	default:
+		return nil
+	}
 }
