@@ -19,6 +19,10 @@ func (failingStore) Insert(ctx context.Context, j job.Job) error {
 	return errors.New("database unavailable")
 }
 
+func (failingStore) Requeue(ctx context.Context, id string) (job.Job, error) {
+	return job.Job{}, errors.New("database unavailable")
+}
+
 func TestCreateJob_InsertFails(t *testing.T) {
 	h := handler.NewHandler(failingStore{}, slog.New(slog.DiscardHandler))
 	body := strings.NewReader(`{"type":"echo"}`)

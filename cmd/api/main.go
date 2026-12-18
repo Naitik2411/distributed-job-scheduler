@@ -46,6 +46,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /jobs", h.CreateJob)
+	mux.HandleFunc("POST /jobs/{id}/requeue", h.RequeueJob)
 
 	registry := executor.NewRegistry(logger)
 	registry.Register("echo", executor.Echo)

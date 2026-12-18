@@ -9,6 +9,7 @@ import (
 
 type JobInserter interface {
 	Insert(ctx context.Context, j job.Job) error
+	Requeue(ctx context.Context, id string) (job.Job, error)
 }
 
 type Handler struct {

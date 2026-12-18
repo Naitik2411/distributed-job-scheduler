@@ -198,3 +198,32 @@ func (s *Store) ScheduleRetry(ctx context.Context, id string, epoch int64, delay
 	}
 	return nil
 }
+
+func (s *Store) Requeue(ctx context.Context, id string) (job.Job, error) {
+	var j job.Job
+	var status string
+	var payload []byte
+
+	err := s.pool.QueryRow(ctx,
+		` UPDATE jobs SET status = 'pending', 
+	attempts = -, run_at = statement_timestamp(), leased_until = NULL, lease_epoch = lease_epoch+1,
+	last_error = '', updated_at= statement_timestamp()	
+	WHERE id = $1 AND status IN ('failed', 'dead')
+	RETURNING id, type, payload, status, attempts, run_at, leaseed_until, lease_epoch,
+	idempotency_key, last_error
+	`, id).Scan(
+		&j.ID, &j.Type, &payload, &status, &j.Attempts, &j.RunAt,
+		&j.LeasedUntil, &j.LeaseEpoch, &j.IdempotencyKey, &j.LastError,
+	)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return job.Job{}, job.ErrJobNotRequeueable
+	}
+	if err != nil {
+		return job.Job{}, err
+	}
+
+	j.Payload = payload
+	j.Status = job.Status(status)
+	return j, nil
+}

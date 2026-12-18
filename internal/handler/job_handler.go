@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -49,5 +50,25 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request) {
 	h.logger.Info("job accepted", "job_id", j.ID, "type", j.Type)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(j)
+}
+
+func (h *Handler) RequeueJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	j, err := h.store.Requeue(r.Context(), id)
+	if errors.Is(err, job.ErrJobNotRequeueable) {
+		h.logger.Warn("job requeue rejected", "job_id", id, "error", err)
+		http.Error(w, "job not fond or not requeueable", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		h.logger.Error("failed to requeue job", "job_id", id, "error", err)
+		http.Error(w, "failed to requeue job", http.StatusInternalServerError)
+	}
+
+	h.logger.Info("job requeued", "job_id", j.ID, "type", j.Type)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(j)
 }

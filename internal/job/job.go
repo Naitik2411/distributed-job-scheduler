@@ -2,6 +2,7 @@ package job
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -28,3 +29,5 @@ type Job struct {
 	IdempotencyKey string          `json:"idempotency_key"`
 	LastError      string          `json:"last_error"`
 }
+
+var ErrJobNotRequeueable = errors.New("job not found or not in a requeueable state")
