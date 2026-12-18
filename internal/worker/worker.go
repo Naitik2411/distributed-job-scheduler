@@ -60,12 +60,20 @@ func Run(
 					}
 					continue
 				}
-				if markErr := store.MarkFailed(ctx, j.ID, j.LeaseEpoch, err.Error()); markErr != nil {
-					logger.ErrorContext(ctx, "could not record job failure", "job_id", j.ID, "epoch", j.LeaseEpoch, "error", markErr)
+				status := job.StatusFailed
+				mark := store.MarkFailed
+				if isRetryable(*j, err) {
+					// The retry branch above already handled attempts with budget left.
+					status = job.StatusDead
+					mark = store.MarkDead
 				}
-				logger.WarnContext(ctx, "job failed",
-					"job_id", j.ID, "attempt", j.Attempts,
-					"timed_out", errors.Is(err, context.DeadlineExceeded), "error", err)
+
+				if markErr := mark(ctx, j.ID, j.LeaseEpoch, err.Error()); markErr != nil {
+					logger.ErrorContext(ctx, "could not record terminal job status", "job_id", j.ID, "epoch", j.LeaseEpoch, "intended_status", status, "error", markErr)
+					continue
+				}
+				logger.WarnContext(ctx, "job reached terminal status",
+					"job_id", j.ID, "attempt", j.Attempts, "status", status, "error", err)
 				continue
 			}
 

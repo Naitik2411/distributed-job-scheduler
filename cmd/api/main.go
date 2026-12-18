@@ -35,7 +35,7 @@ func main() {
 	}
 	defer store.Close()
 
-	n, err := store.ReclaimExpired(ctx)
+	n, err := store.ReclaimExpired(ctx, cfg.MaxAttempts)
 	if err != nil {
 		logger.Error("reclaim expired leases failed", "error", err)
 		os.Exit(1)
@@ -53,6 +53,7 @@ func main() {
 	registry.Register("fail", executor.Fail)
 
 	go worker.Run(ctx, store, registry.Execute, logger, cfg)
+	go worker.RunLeaseRecovery(ctx, store, cfg.MaxAttempts, logger)
 
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}
 	go func() {

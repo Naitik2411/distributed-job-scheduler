@@ -9,10 +9,13 @@ import (
 	"github.com/Naitik2411/distributed-job-scheduler/internal/job"
 )
 
-func shouldRetry(j job.Job, err error, maxAttempts int) bool {
-	return j.Attempts < maxAttempts && j.Type == "sleep" && errors.Is(err, context.DeadlineExceeded)
+func isRetryable(j job.Job, err error) bool {
+	return j.Type == "sleep" && errors.Is(err, context.DeadlineExceeded)
 }
 
+func shouldRetry(j job.Job, err error, maxAttempts int) bool {
+	return isRetryable(j, err) && j.Attempts < maxAttempts
+}
 func retryDelay(attempt int) time.Duration {
 	const base = 2 * time.Second
 	const capDelay = 30 * time.Second

@@ -125,31 +125,56 @@ func (s *Store) MarkSucceeded(ctx context.Context, id string, epoch int64) error
 	return nil
 }
 
-func (s *Store) ReclaimExpired(ctx context.Context) (int64, error) {
+func (s *Store) ReclaimExpired(ctx context.Context, maxAttempts int) (int64, error) {
 	cmd, err := s.pool.Exec(ctx, `
-		UPDATE jobs
-		SET status = 'pending',
-		    leased_until = NULL,
-		    updated_at = NOW()
-		WHERE status IN ('leased', 'running')
-		  AND leased_until IS NOT NULL
-		  AND leased_until < NOW()
-	`)
+		WITH EXPIRED AS (
+			SELECT id FROM jobs WHERE status IN ('leased', 'running')
+			AND leased_until <= statement_timestamp()
+			ORDER BY leased_until, id	
+			LIMIT 100
+			FOR UPDATE SKIP LOCKED
+		)
+			UPDATE jobs as j
+			SET status = CASE 
+				WHEN j.type = 'sleep' and j.attempts < $1 THEN 'pending'
+				ELSE 'dead'
+			END,
+			run_at =CASE
+				WHEN j.type = 'sleep' and j.attempts < $1 THEN statement_timestamp()
+				ELSE j.run_at
+			END,
+			leased_until = NULL,
+			last_error = CASE
+				WHEN j.type <> 'sleep' THEN 'lease_expired; outcome unknown, automatic replay disabled'
+		        WHEN j.attempts >= $1 THEN 'lease expired; attempt limit reached'
+		        ELSE 'lease expired before completion'
+		    END,
+		    updated_at = statement_timestamp()
+		FROM expired
+		WHERE j.id = expired.id
+	`, int64(maxAttempts))
 	if err != nil {
 		return 0, err
 	}
 	return cmd.RowsAffected(), nil
 }
 
+func (s *Store) MarkDead(ctx context.Context, id string, epoch int64, lastErr string) error {
+	return s.markTerminalFailure(ctx, id, epoch, job.StatusDead, lastErr)
+}
 func (s *Store) MarkFailed(ctx context.Context, id string, epoch int64, lastErr string) error {
+	return s.markTerminalFailure(ctx, id, epoch, job.StatusFailed, lastErr)
+}
+
+func (s *Store) markTerminalFailure(ctx context.Context, id string, epoch int64, status job.Status, lastErr string) error {
 	cmd, err := s.pool.Exec(ctx, `
 		UPDATE jobs
-		SET status = 'failed',
+		SET status = $3,
 		    leased_until = NULL,
-		    last_error = $3,
-		    updated_at = NOW()
+		    last_error = $4,
+		    updated_at = clock_timestamp()
 		WHERE id = $1 AND lease_epoch = $2 AND status = 'running' AND leased_until > clock_timestamp()
-	`, id, epoch, lastErr)
+	`, id, epoch, string(status), lastErr)
 	if err != nil {
 		return err
 	}
