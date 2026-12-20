@@ -227,3 +227,63 @@ func (s *Store) Requeue(ctx context.Context, id string) (job.Job, error) {
 	j.Status = job.Status(status)
 	return j, nil
 }
+
+func (s *Store) InsertOrGet(ctx context.Context, j job.Job) (job.Job, bool, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return job.Job{}, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	cmd, err := tx.Exec(ctx, `
+		INSERT INTO jobs (id, type, payload, status, attempts, run_at, leased_until, lease_epoch, idempotency_key, last_error)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (idempotency_key) WHERE idempotency_key <> '' DO NOTHING
+	`, j.ID, j.Type, []byte(j.Payload), string(j.Status),
+		j.Attempts, j.RunAt, j.LeasedUntil, j.LeaseEpoch,
+		j.IdempotencyKey, j.LastError)
+	if err != nil {
+		return job.Job{}, false, err
+	}
+
+	if cmd.RowsAffected() == 1 {
+		if err := tx.Commit(ctx); err != nil {
+			return job.Job{}, false, err
+		}
+		return j, true, nil
+	}
+	var existing job.Job
+	var status string
+	var payload []byte
+	var matches bool
+	err = tx.QueryRow(ctx, `
+		SELECT id, type, payload, status, attempts, run_at,
+		       leased_until, lease_epoch, idempotency_key, last_error,
+		       (type = $2 AND payload = $3::jsonb)
+		FROM jobs
+		WHERE idempotency_key = $1
+	`, j.IdempotencyKey, j.Type, []byte(j.Payload)).Scan(
+		&existing.ID,
+		&existing.Type,
+		&payload,
+		&status,
+		&existing.Attempts,
+		&existing.RunAt,
+		&existing.LeasedUntil,
+		&existing.LeaseEpoch,
+		&existing.IdempotencyKey,
+		&existing.LastError,
+		&matches,
+	)
+	if err != nil {
+		return job.Job{}, false, err
+	}
+	if !matches {
+		return job.Job{}, false, job.ErrIdempotencyConflict
+	}
+	existing.Payload = payload
+	existing.Status = job.Status(status)
+	if err := tx.Commit(ctx); err != nil {
+		return job.Job{}, false, err
+	}
+	return existing, false, nil
+}

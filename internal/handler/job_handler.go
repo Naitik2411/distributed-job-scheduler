@@ -65,6 +65,7 @@ func (h *Handler) RequeueJob(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.logger.Error("failed to requeue job", "job_id", id, "error", err)
 		http.Error(w, "failed to requeue job", http.StatusInternalServerError)
+		return
 	}
 
 	h.logger.Info("job requeued", "job_id", j.ID, "type", j.Type)
