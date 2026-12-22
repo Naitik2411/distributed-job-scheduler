@@ -31,26 +31,47 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request) {
 		req.Payload = json.RawMessage(`{}`)
 	}
 
-	j := job.Job{
-		ID:       uuid.NewString(),
-		Type:     req.Type,
-		Payload:  req.Payload,
-		Status:   job.StatusPending,
-		Attempts: 0,
-		RunAt:    time.Now().UTC(),
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > 255 {
+		http.Error(w, "idempotency key must be at most 255 bytes", http.StatusBadRequest)
+		return
 	}
 
-	err := h.store.Insert(r.Context(), j)
+	j := job.Job{
+		ID:             uuid.NewString(),
+		Type:           req.Type,
+		Payload:        req.Payload,
+		Status:         job.StatusPending,
+		RunAt:          time.Now().UTC(),
+		IdempotencyKey: key,
+	}
+
+	saved, created, err := h.store.InsertOrGet(r.Context(), j)
+	if errors.Is(err, job.ErrIdempotencyConflict) {
+		http.Error(w, "idempotency key already used with a different request",
+			http.StatusConflict)
+		return
+	}
 	if err != nil {
-		h.logger.Error("failed to persist job", "job_id", j.ID, "error", err)
+		h.logger.ErrorContext(r.Context(), "failed to submit job", "error", err)
 		http.Error(w, "failed to persist job", http.StatusInternalServerError)
 		return
 	}
 
-	h.logger.Info("job accepted", "job_id", j.ID, "type", j.Type)
+	status := http.StatusOK
+	if created {
+		status = http.StatusAccepted
+	}
+
+	h.logger.InfoContext(r.Context(), "job submission resolved",
+		"job_id", saved.ID, "created", created)
+
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(j)
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(saved); err != nil {
+		h.logger.ErrorContext(r.Context(), "failed to write job response",
+			"job_id", saved.ID, "error", err)
+	}
 }
 
 func (h *Handler) RequeueJob(w http.ResponseWriter, r *http.Request) {

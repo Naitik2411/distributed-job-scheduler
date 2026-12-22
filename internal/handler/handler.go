@@ -8,7 +8,7 @@ import (
 )
 
 type JobInserter interface {
-	Insert(ctx context.Context, j job.Job) error
+	InsertOrGet(ctx context.Context, j job.Job) (job.Job, bool, error)
 	Requeue(ctx context.Context, id string) (job.Job, error)
 }
 
