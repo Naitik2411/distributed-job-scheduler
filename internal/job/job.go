@@ -32,3 +32,4 @@ type Job struct {
 
 var ErrJobNotRequeueable = errors.New("job not found or not in a requeueable state")
 var ErrIdempotencyConflict = errors.New("idempotency key already used with a different request")
+var ErrLostLease = errors.New("job lease lost or expired")
